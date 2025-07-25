@@ -1,0 +1,8 @@
+# Ambiente Virtual
+venv/
+
+# Ficheiros de Cache do Python
+__pycache__/
+
+# Ficheiros de credenciais (NUNCA envie isto para um repositório público!)
+serviceAccountKey.json
