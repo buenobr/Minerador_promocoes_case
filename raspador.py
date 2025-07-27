@@ -4,6 +4,8 @@ import datetime
 import base64
 import firebase_admin
 from firebase_admin import credentials, firestore
+import json
+import os
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
@@ -14,20 +16,32 @@ from webdriver_manager.chrome import ChromeDriverManager
 from scrapers.pelando_scraper import raspar_pelando
 from scrapers.promobit_scraper import raspar_promobit
 from scrapers.jersu_scraper import raspar_jersu
+from scrapers.inter_scraper import raspar_inter
 # Quando criarmos os outros, vamos adicionar aqui. Ex:
 # from scrapers.gatry_scraper import raspar_gatry
 
-# --- FUNÇÃO PARA INICIALIZAR O FIREBASE ---
+# --- FUNÇÃO PARA INICIALIZAR O FIREBASE (ATUALIZADA) ---
 def inicializar_firebase():
     """
-    Inicializa a conexão com o Firebase.
-    Retorna a instância do banco de dados Firestore.
+    Inicializa a conexão com o Firebase, usando as credenciais de um Secret
+    se estiver a rodar no GitHub Actions, ou de um ficheiro local caso contrário.
     """
     try:
-        if not firebase_admin._apps:
+        if 'FIREBASE_CREDENTIALS' in os.environ:
+            # Se estiver a rodar no GitHub Actions, lê as credenciais do Secret
+            print("A usar credenciais do GitHub Secrets...")
+            creds_json_str = os.environ.get('FIREBASE_CREDENTIALS')
+            creds_dict = json.loads(creds_json_str)
+            cred = credentials.Certificate(creds_dict)
+        else:
+            # Se estiver a rodar localmente, usa o ficheiro
+            print("A usar credenciais do ficheiro local 'serviceAccountKey.json'...")
             cred = credentials.Certificate('serviceAccountKey.json')
+
+        if not firebase_admin._apps:
             firebase_admin.initialize_app(cred)
-            print("Conexão com Firebase estabelecida com sucesso!")
+        
+        print("Conexão com Firebase estabelecida com sucesso!")
         return firestore.client()
     except Exception as e:
         print(f"!!! ERRO AO CONECTAR COM FIREBASE: {e}")
@@ -95,9 +109,6 @@ if __name__ == "__main__":
     db = inicializar_firebase()
     
     if db:
-        # Apaga todas as ofertas existentes antes de começar a nova raspagem
-        apagar_ofertas_antigas(db)
-
         # Configurações do Selenium (navegador)
         options = webdriver.ChromeOptions()
         options.add_argument('--headless')
@@ -115,7 +126,8 @@ if __name__ == "__main__":
         scrapers = [
             raspar_pelando,
             raspar_promobit,
-            raspar_jersu
+            raspar_jersu,
+            raspar_inter
         ]
         
         # Executa cada scraper da lista
@@ -132,7 +144,11 @@ if __name__ == "__main__":
 
         # Salva todas as ofertas coletadas no Firebase
         if todas_as_ofertas:
+            # --- MUDANÇA AQUI ---
+            # Apaga as ofertas antigas ANTES de salvar as novas,
+            # mas somente se novas ofertas foram encontradas.
+            apagar_ofertas_antigas(db)
             salvar_no_firebase(db, todas_as_ofertas)
             print(f"\nProcesso concluído! Total de {len(todas_as_ofertas)} ofertas coletadas.")
         else:
-            print("\nNenhuma oferta foi encontrada para salvar.")
+            print("\nNenhuma oferta foi encontrada para salvar. O banco de dados não foi alterado.")
