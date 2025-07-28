@@ -1,48 +1,29 @@
-# Nome do seu workflow de automação
-name: Rodar Raspador de Promoções
+name: Run Python Script
 
-# Gatilho (trigger) que inicia o workflow
 on:
-  # Roda a cada 4 horas (pode ajustar o 'cron' se precisar)
   schedule:
-    - cron: '0 */4 * * *'
-  
-  # Também permite que você rode manualmente pela aba "Actions" do GitHub
-  workflow_dispatch:
+    - cron: '0 */2 * * *' # Roda a cada 2 horas
+  workflow_dispatch: # Permite rodar manualmente
 
 jobs:
   build:
-    # O tipo de máquina virtual que o workflow vai rodar
     runs-on: ubuntu-latest
 
     steps:
-      # Passo 1: Baixa uma cópia do seu código do repositório para a máquina virtual
-      - name: Checkout do Repositório
-        uses: actions/checkout@v3
+    - name: Checkout repository
+      uses: actions/checkout@v4  # <--- Adicione este passo aqui
 
-      # Passo 2: Configura a versão do Python que será usada
-      - name: Configurar Python
-        uses: actions/setup-python@v4
-        with:
-          # IMPORTANTE: Se você usa uma versão diferente, mude aqui. Ex: '3.9'
-          python-version: '3.10'
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
 
-      # Passo 3: Nosso "detetive" - Lista todos os arquivos na pasta de trabalho
-      # Isso vai nos mostrar se o 'requirements.txt' está no lugar certo e com o nome certo.
-      - name: Listar arquivos no repositório
-        run: ls -R
+    - name: Instalar dependências
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
 
-      # Passo 4: Instala todas as bibliotecas Python necessárias
-      - name: Instalar Dependências
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      # Passo 5: Roda o seu script principal
-      - name: Rodar o Script Principal do Raspador
-        # IMPORTANTE: Se seu script tiver um nome diferente, troque 'raspador.py' abaixo.
-        # Se você usar segredos (tokens, senhas), descomente e ajuste a seção 'env'.
-        # env:
-        #   NOME_DO_SEGREDO: ${{ secrets.NOME_DO_SEGREDO_NO_GITHUB }}
-        #   OUTRO_SEGREDO: ${{ secrets.OUTRO_SEGREDO_NO_GITHUB }}
-        run: python raspador.py
+    - name: Executar script
+      env:
+        SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
+      run: python raspador.py
