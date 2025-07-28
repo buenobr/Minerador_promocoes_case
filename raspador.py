@@ -1,3 +1,5 @@
+# -*- coding: utf-8 -*-
+
 # Importando as bibliotecas necessárias
 import time
 import datetime
@@ -6,48 +8,59 @@ import firebase_admin
 from firebase_admin import credentials, firestore
 import json
 import os
+import sys
 
+# A importação do Selenium agora é mais simples
 from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from webdriver_manager.chrome import ChromeDriverManager
+# As linhas 'Service' e 'ChromeDriverManager' não são mais necessárias
 
 # --- IMPORTANDO OS SCRAPERS DE SEUS ARQUIVOS ---
-# O Python vai procurar por esses arquivos dentro da pasta 'scrapers'
-from scrapers.pelando_scraper import raspar_pelando
-from scrapers.promobit_scraper import raspar_promobit
-from scrapers.jersu_scraper import raspar_jersu
-from scrapers.inter_scraper import raspar_inter
-# Quando criarmos os outros, vamos adicionar aqui. Ex:
-# from scrapers.gatry_scraper import raspar_gatry
+try:
+    from scrapers.pelando_scraper import raspar_pelando
+    from scrapers.promobit_scraper import raspar_promobit
+    from scrapers.jersu_scraper import raspar_jersu
+    from scrapers.inter_scraper import raspar_inter
+except ModuleNotFoundError:
+    print("\n!!! ERRO DE IMPORTAÇÃO: Módulo 'scrapers' ou alguma de suas dependências não foi encontrado.")
+    print("➡️ Verifique se a pasta 'scrapers' está na raiz do projeto (fora da 'venv').")
+    print("➡️ Verifique se a pasta 'scrapers' contém um arquivo vazio chamado '__init__.py'.")
+    sys.exit(1)
 
-# --- FUNÇÃO PARA INICIALIZAR O FIREBASE (ATUALIZADA) ---
+
+# --- FUNÇÃO PARA INICIALIZAR O FIREBASE ---
 def inicializar_firebase():
     """
     Inicializa a conexão com o Firebase, usando as credenciais de um Secret
-    se estiver a rodar no GitHub Actions, ou de um ficheiro local caso contrário.
+    se estiver rodando no GitHub Actions, ou de um arquivo local caso contrário.
     """
+    print("🔥 Iniciando conexão com o Firebase...")
     try:
-        if 'FIREBASE_CREDENTIALS' in os.environ:
-            # Se estiver a rodar no GitHub Actions, lê as credenciais do Secret
-            print("A usar credenciais do GitHub Secrets...")
-            creds_json_str = os.environ.get('FIREBASE_CREDENTIALS')
+        # Procura pelo Secret que configuramos no GitHub ('SERVICE_ACCOUNT_KEY')
+        if 'SERVICE_ACCOUNT_KEY' in os.environ:
+            print("🔧 Detectado ambiente do GitHub Actions. Lendo credenciais do Secret...")
+            creds_json_str = os.environ.get('SERVICE_ACCOUNT_KEY')
             creds_dict = json.loads(creds_json_str)
             cred = credentials.Certificate(creds_dict)
         else:
-            # Se estiver a rodar localmente, usa o ficheiro
-            print("A usar credenciais do ficheiro local 'serviceAccountKey.json'...")
+            # Se não achar o Secret, usa o arquivo local (para testes na sua máquina)
+            print("🏃 Detectado ambiente local. Usando arquivo 'serviceAccountKey.json'...")
             cred = credentials.Certificate('serviceAccountKey.json')
 
+        # Evita erro de "já inicializado"
         if not firebase_admin._apps:
             firebase_admin.initialize_app(cred)
         
-        print("Conexão com Firebase estabelecida com sucesso!")
+        print("✅ Conexão com o Firebase estabelecida com sucesso!")
         return firestore.client()
+
+    except FileNotFoundError:
+        print("\n!!! ERRO FATAL: Arquivo 'serviceAccountKey.json' não encontrado no ambiente local.")
+        sys.exit(1)
     except Exception as e:
         print(f"!!! ERRO AO CONECTAR COM FIREBASE: {e}")
         return None
 
-# --- NOVA FUNÇÃO PARA APAGAR OFERTAS ANTIGAS ---
+# --- FUNÇÃO PARA APAGAR OFERTAS ANTIGAS ---
 def apagar_ofertas_antigas(db):
     """
     Apaga todos os documentos da coleção 'ofertas' para evitar acúmulo de promoções antigas.
@@ -59,24 +72,23 @@ def apagar_ofertas_antigas(db):
     try:
         ofertas_ref = db.collection('ofertas')
         docs = ofertas_ref.stream()
-        deleted_count = 0
+        
+        doc_list = list(docs)
+        if not doc_list:
+            print("\nNenhuma oferta antiga para apagar.")
+            return
 
-        # O Firestore tem um limite de 500 operações por batch, então apagamos em lotes.
+        print(f"\n🗑️ Apagando {len(doc_list)} ofertas antigas...")
         batch = db.batch()
-        for doc in docs:
-            print(f"Apagando oferta antiga: {doc.id}")
+        for i, doc in enumerate(doc_list):
             batch.delete(doc.reference)
-            deleted_count += 1
-            if deleted_count % 500 == 0:
+            if (i + 1) % 500 == 0:
                 batch.commit()
                 batch = db.batch()
+        
+        batch.commit()
+        print(f"-> {len(doc_list)} ofertas antigas foram apagadas com sucesso!")
 
-        batch.commit() # Commita o último lote
-        if deleted_count > 0:
-            print(f"\n-> {deleted_count} ofertas antigas foram apagadas com sucesso!")
-        else:
-            print("\nNenhuma oferta antiga para apagar.")
-            
     except Exception as e:
         print(f"!!! ERRO ao apagar ofertas antigas: {e}")
 
@@ -90,12 +102,11 @@ def salvar_no_firebase(db, ofertas):
         print("Banco de dados não inicializado ou sem ofertas para salvar.")
         return
 
-    print(f"\nIniciando salvamento de {len(ofertas)} novas ofertas no Firebase...")
+    print(f"\n💾 Iniciando salvamento de {len(ofertas)} novas ofertas no Firebase...")
     batch = db.batch()
     
     for oferta in ofertas:
         if not oferta.get('link_para_loja'): continue
-        # Cria um ID único para o documento a partir do link da loja
         link_bytes = oferta['link_para_loja'].encode('utf-8')
         doc_id = base64.urlsafe_b64encode(link_bytes).decode('utf-8')
         doc_ref = db.collection('ofertas').document(doc_id)
@@ -109,20 +120,27 @@ if __name__ == "__main__":
     db = inicializar_firebase()
     
     if db:
-        # Configurações do Selenium (navegador)
+        print("\n💻 Configurando o navegador Selenium...")
         options = webdriver.ChromeOptions()
         options.add_argument('--headless')
+        options.add_argument('--no-sandbox')
+        options.add_argument('--disable-dev-shm-usage')
         options.add_argument('--disable-gpu')
         options.add_argument('--window-size=1920,1080')
         options.add_argument('user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36')
         options.add_experimental_option('excludeSwitches', ['enable-logging'])
         
-        service = Service(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=options)
-        
+        try:
+            # --- MUDANÇA PRINCIPAL AQUI ---
+            # O Selenium agora gerencia o driver para você, não precisamos mais do webdriver-manager.
+            driver = webdriver.Chrome(options=options)
+            print("✅ Navegador configurado com sucesso.")
+        except Exception as e:
+            print(f"!!! ERRO ao configurar o Selenium/ChromeDriver: {e}")
+            sys.exit(1)
+
         todas_as_ofertas = []
         
-        # Lista de funções de scraping a serem executadas
         scrapers = [
             raspar_pelando,
             raspar_promobit,
@@ -130,25 +148,22 @@ if __name__ == "__main__":
             raspar_inter
         ]
         
-        # Executa cada scraper da lista
+        print("\n🚀 Iniciando o processo de raspagem de dados...")
         for scraper_func in scrapers:
             try:
+                print(f"-> Executando scraper: {scraper_func.__name__}")
                 ofertas_site = scraper_func(driver)
                 if ofertas_site:
                     todas_as_ofertas.extend(ofertas_site)
+                    print(f"   {len(ofertas_site)} ofertas encontradas.")
             except Exception as e:
-                print(f"!!! Erro fatal ao executar o scraper {scraper_func.__name__}: {e}")
+                print(f"   !!! Erro fatal ao executar o scraper {scraper_func.__name__}: {e}")
 
-        # Fecha o navegador
         driver.quit()
 
-        # Salva todas as ofertas coletadas no Firebase
         if todas_as_ofertas:
-            # --- MUDANÇA AQUI ---
-            # Apaga as ofertas antigas ANTES de salvar as novas,
-            # mas somente se novas ofertas foram encontradas.
             apagar_ofertas_antigas(db)
             salvar_no_firebase(db, todas_as_ofertas)
-            print(f"\nProcesso concluído! Total de {len(todas_as_ofertas)} ofertas coletadas.")
+            print(f"\n🎉 Processo concluído! Total de {len(todas_as_ofertas)} ofertas coletadas.")
         else:
-            print("\nNenhuma oferta foi encontrada para salvar. O banco de dados não foi alterado.")
+            print("\nNenhuma nova oferta foi encontrada para salvar. O banco de dados não foi alterado.")
