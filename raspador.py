@@ -9,6 +9,7 @@ from firebase_admin import credentials, firestore
 import json
 import os
 import sys
+import hashlib # <--- IMPORTAMOS A BIBLIOTECA DE HASH
 
 # A importação do Selenium agora é mais simples
 from selenium import webdriver
@@ -93,7 +94,7 @@ def apagar_ofertas_antigas(db):
         print(f"!!! ERRO ao apagar ofertas antigas: {e}")
 
 
-# --- FUNÇÃO PARA SALVAR OS DADOS NO FIREBASE ---
+# --- FUNÇÃO PARA SALVAR OS DADOS NO FIREBASE (CORRIGIDA) ---
 def salvar_no_firebase(db, ofertas):
     """
     Salva uma lista de ofertas no banco de dados Firestore.
@@ -107,8 +108,13 @@ def salvar_no_firebase(db, ofertas):
     
     for oferta in ofertas:
         if not oferta.get('link_para_loja'): continue
-        link_bytes = oferta['link_para_loja'].encode('utf-8')
-        doc_id = base64.urlsafe_b64encode(link_bytes).decode('utf-8')
+        
+        # --- MUDANÇA PRINCIPAL AQUI: GERANDO ID COM HASH ---
+        # Em vez de usar Base64, usamos um hash SHA-256 para garantir um ID de tamanho fixo.
+        link_original = oferta['link_para_loja']
+        doc_id = hashlib.sha256(link_original.encode('utf-8')).hexdigest()
+        # --- FIM DA MUDANÇA ---
+        
         doc_ref = db.collection('ofertas').document(doc_id)
         batch.set(doc_ref, oferta, merge=True)
 
@@ -149,13 +155,11 @@ if __name__ == "__main__":
         
         print("\n🚀 Iniciando o processo de raspagem de dados...")
         
-        # --- MUDANÇA PRINCIPAL AQUI: LÓGICA DE TENTATIVAS ---
-        TENTATIVAS_MAXIMAS = 3 # 1 tentativa original + 2 retentativas
+        TENTATIVAS_MAXIMAS = 3 
 
         for scraper_func in scrapers:
             for tentativa in range(TENTATIVAS_MAXIMAS):
                 try:
-                    # Avisa qual scraper e qual tentativa está executando
                     print(f"-> Executando scraper: {scraper_func.__name__} (Tentativa {tentativa + 1}/{TENTATIVAS_MAXIMAS})")
                     
                     ofertas_site = scraper_func(driver)
@@ -164,18 +168,16 @@ if __name__ == "__main__":
                         todas_as_ofertas.extend(ofertas_site)
                         print(f"   ✅ Sucesso! {len(ofertas_site)} ofertas encontradas.")
                     
-                    break  # Sai do loop de tentativas se o scraper funcionou (não deu erro)
+                    break
                 
                 except Exception as e:
                     print(f"   ⚠️ Erro na tentativa {tentativa + 1}: {e}")
                     if tentativa < TENTATIVAS_MAXIMAS - 1:
                         print("   ...aguardando 3 segundos antes de tentar novamente...")
-                        time.sleep(3)  # Espera 3 segundos antes da próxima tentativa
+                        time.sleep(3)
                     else:
                         print(f"   ❌ Erro fatal no scraper {scraper_func.__name__} após {TENTATIVAS_MAXIMAS} tentativas. Pulando para o próximo.")
         
-        # --- FIM DA LÓGICA DE TENTATIVAS ---
-
         driver.quit()
 
         if todas_as_ofertas:
