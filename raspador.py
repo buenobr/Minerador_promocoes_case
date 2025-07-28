@@ -131,8 +131,7 @@ if __name__ == "__main__":
         options.add_experimental_option('excludeSwitches', ['enable-logging'])
         
         try:
-            # --- MUDANÇA PRINCIPAL AQUI ---
-            # O Selenium agora gerencia o driver para você, não precisamos mais do webdriver-manager.
+            # O Selenium agora gerencia o driver para você automaticamente
             driver = webdriver.Chrome(options=options)
             print("✅ Navegador configurado com sucesso.")
         except Exception as e:
@@ -149,15 +148,33 @@ if __name__ == "__main__":
         ]
         
         print("\n🚀 Iniciando o processo de raspagem de dados...")
+        
+        # --- MUDANÇA PRINCIPAL AQUI: LÓGICA DE TENTATIVAS ---
+        TENTATIVAS_MAXIMAS = 3 # 1 tentativa original + 2 retentativas
+
         for scraper_func in scrapers:
-            try:
-                print(f"-> Executando scraper: {scraper_func.__name__}")
-                ofertas_site = scraper_func(driver)
-                if ofertas_site:
-                    todas_as_ofertas.extend(ofertas_site)
-                    print(f"   {len(ofertas_site)} ofertas encontradas.")
-            except Exception as e:
-                print(f"   !!! Erro fatal ao executar o scraper {scraper_func.__name__}: {e}")
+            for tentativa in range(TENTATIVAS_MAXIMAS):
+                try:
+                    # Avisa qual scraper e qual tentativa está executando
+                    print(f"-> Executando scraper: {scraper_func.__name__} (Tentativa {tentativa + 1}/{TENTATIVAS_MAXIMAS})")
+                    
+                    ofertas_site = scraper_func(driver)
+                    
+                    if ofertas_site:
+                        todas_as_ofertas.extend(ofertas_site)
+                        print(f"   ✅ Sucesso! {len(ofertas_site)} ofertas encontradas.")
+                    
+                    break  # Sai do loop de tentativas se o scraper funcionou (não deu erro)
+                
+                except Exception as e:
+                    print(f"   ⚠️ Erro na tentativa {tentativa + 1}: {e}")
+                    if tentativa < TENTATIVAS_MAXIMAS - 1:
+                        print("   ...aguardando 3 segundos antes de tentar novamente...")
+                        time.sleep(3)  # Espera 3 segundos antes da próxima tentativa
+                    else:
+                        print(f"   ❌ Erro fatal no scraper {scraper_func.__name__} após {TENTATIVAS_MAXIMAS} tentativas. Pulando para o próximo.")
+        
+        # --- FIM DA LÓGICA DE TENTATIVAS ---
 
         driver.quit()
 
