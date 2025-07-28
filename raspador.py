@@ -9,11 +9,9 @@ from firebase_admin import credentials, firestore
 import json
 import os
 import sys
-import hashlib # <--- IMPORTAMOS A BIBLIOTECA DE HASH
+import hashlib
 
-# A importação do Selenium agora é mais simples
 from selenium import webdriver
-# As linhas 'Service' e 'ChromeDriverManager' não são mais necessárias
 
 # --- IMPORTANDO OS SCRAPERS DE SEUS ARQUIVOS ---
 try:
@@ -36,18 +34,15 @@ def inicializar_firebase():
     """
     print("🔥 Iniciando conexão com o Firebase...")
     try:
-        # Procura pelo Secret que configuramos no GitHub ('SERVICE_ACCOUNT_KEY')
         if 'SERVICE_ACCOUNT_KEY' in os.environ:
             print("🔧 Detectado ambiente do GitHub Actions. Lendo credenciais do Secret...")
             creds_json_str = os.environ.get('SERVICE_ACCOUNT_KEY')
             creds_dict = json.loads(creds_json_str)
             cred = credentials.Certificate(creds_dict)
         else:
-            # Se não achar o Secret, usa o arquivo local (para testes na sua máquina)
             print("🏃 Detectado ambiente local. Usando arquivo 'serviceAccountKey.json'...")
             cred = credentials.Certificate('serviceAccountKey.json')
 
-        # Evita erro de "já inicializado"
         if not firebase_admin._apps:
             firebase_admin.initialize_app(cred)
         
@@ -94,7 +89,7 @@ def apagar_ofertas_antigas(db):
         print(f"!!! ERRO ao apagar ofertas antigas: {e}")
 
 
-# --- FUNÇÃO PARA SALVAR OS DADOS NO FIREBASE (CORRIGIDA) ---
+# --- FUNÇÃO PARA SALVAR OS DADOS NO FIREBASE ---
 def salvar_no_firebase(db, ofertas):
     """
     Salva uma lista de ofertas no banco de dados Firestore.
@@ -109,11 +104,8 @@ def salvar_no_firebase(db, ofertas):
     for oferta in ofertas:
         if not oferta.get('link_para_loja'): continue
         
-        # --- MUDANÇA PRINCIPAL AQUI: GERANDO ID COM HASH ---
-        # Em vez de usar Base64, usamos um hash SHA-256 para garantir um ID de tamanho fixo.
         link_original = oferta['link_para_loja']
         doc_id = hashlib.sha256(link_original.encode('utf-8')).hexdigest()
-        # --- FIM DA MUDANÇA ---
         
         doc_ref = db.collection('ofertas').document(doc_id)
         batch.set(doc_ref, oferta, merge=True)
@@ -121,31 +113,29 @@ def salvar_no_firebase(db, ofertas):
     batch.commit()
     print(f"-> {len(ofertas)} ofertas foram salvas/atualizadas no Firebase com sucesso!")
 
-# --- PONTO DE ENTRADA DO SCRIPT (ARQUIVO PRINCIPAL) ---
-if __name__ == "__main__":
-    db = inicializar_firebase()
+# --- FUNÇÃO QUE CONTÉM A LÓGICA PRINCIPAL DE UMA TENTATIVA ---
+def rodar_processo_completo(db):
+    """
+    Executa uma tentativa completa de todo o processo: configurar navegador,
+    rodar todos os scrapers e retornar os resultados.
+    Lança uma exceção se qualquer scraper falhar.
+    """
+    print("\n💻 Configurando o navegador Selenium...")
+    options = webdriver.ChromeOptions()
+    options.add_argument('--headless')
+    options.add_argument('--no-sandbox')
+    options.add_argument('--disable-dev-shm-usage')
+    options.add_argument('--disable-gpu')
+    options.add_argument('--window-size=1920,1080')
+    options.add_argument('user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36')
+    options.add_experimental_option('excludeSwitches', ['enable-logging'])
     
-    if db:
-        print("\n💻 Configurando o navegador Selenium...")
-        options = webdriver.ChromeOptions()
-        options.add_argument('--headless')
-        options.add_argument('--no-sandbox')
-        options.add_argument('--disable-dev-shm-usage')
-        options.add_argument('--disable-gpu')
-        options.add_argument('--window-size=1920,1080')
-        options.add_argument('user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36')
-        options.add_experimental_option('excludeSwitches', ['enable-logging'])
-        
-        try:
-            # O Selenium agora gerencia o driver para você automaticamente
-            driver = webdriver.Chrome(options=options)
-            print("✅ Navegador configurado com sucesso.")
-        except Exception as e:
-            print(f"!!! ERRO ao configurar o Selenium/ChromeDriver: {e}")
-            sys.exit(1)
+    driver = None
+    try:
+        driver = webdriver.Chrome(options=options)
+        print("✅ Navegador configurado com sucesso.")
 
         todas_as_ofertas = []
-        
         scrapers = [
             raspar_pelando,
             raspar_promobit,
@@ -154,35 +144,56 @@ if __name__ == "__main__":
         ]
         
         print("\n🚀 Iniciando o processo de raspagem de dados...")
-        
-        TENTATIVAS_MAXIMAS = 3 
-
         for scraper_func in scrapers:
-            for tentativa in range(TENTATIVAS_MAXIMAS):
-                try:
-                    print(f"-> Executando scraper: {scraper_func.__name__} (Tentativa {tentativa + 1}/{TENTATIVAS_MAXIMAS})")
-                    
-                    ofertas_site = scraper_func(driver)
-                    
-                    if ofertas_site:
-                        todas_as_ofertas.extend(ofertas_site)
-                        print(f"   ✅ Sucesso! {len(ofertas_site)} ofertas encontradas.")
-                    
-                    break
-                
-                except Exception as e:
-                    print(f"   ⚠️ Erro na tentativa {tentativa + 1}: {e}")
-                    if tentativa < TENTATIVAS_MAXIMAS - 1:
-                        print("   ...aguardando 3 segundos antes de tentar novamente...")
-                        time.sleep(3)
-                    else:
-                        print(f"   ❌ Erro fatal no scraper {scraper_func.__name__} após {TENTATIVAS_MAXIMAS} tentativas. Pulando para o próximo.")
+            print(f"-> Executando scraper: {scraper_func.__name__}")
+            ofertas_site = scraper_func(driver)
+            if ofertas_site:
+                todas_as_ofertas.extend(ofertas_site)
+                print(f"   ✅ Sucesso! {len(ofertas_site)} ofertas encontradas.")
         
-        driver.quit()
+        # Se chegou até aqui, todos os scrapers rodaram bem.
+        return todas_as_ofertas
 
-        if todas_as_ofertas:
-            apagar_ofertas_antigas(db)
-            salvar_no_firebase(db, todas_as_ofertas)
-            print(f"\n🎉 Processo concluído! Total de {len(todas_as_ofertas)} ofertas coletadas.")
-        else:
-            print("\nNenhuma nova oferta foi encontrada para salvar. O banco de dados não foi alterado.")
+    finally:
+        # Garante que o navegador será fechado mesmo se houver um erro
+        if driver:
+            driver.quit()
+            print("🚪 Navegador fechado.")
+
+
+# --- PONTO DE ENTRADA DO SCRIPT (ARQUIVO PRINCIPAL) ---
+if __name__ == "__main__":
+    db = inicializar_firebase()
+    
+    if db:
+        TENTATIVAS_GERAIS_MAXIMAS = 3
+        sucesso_geral = False
+
+        for tentativa in range(TENTATIVAS_GERAIS_MAXIMAS):
+            print(f"\n--- INICIANDO TENTATIVA GERAL {tentativa + 1}/{TENTATIVAS_GERAIS_MAXIMAS} ---")
+            try:
+                # Tenta rodar o processo inteiro
+                ofertas_coletadas = rodar_processo_completo(db)
+                
+                # Se o processo retornou uma lista (mesmo que vazia), foi um sucesso
+                if ofertas_coletadas is not None:
+                    if ofertas_coletadas:
+                        apagar_ofertas_antigas(db)
+                        salvar_no_firebase(db, ofertas_coletadas)
+                        print(f"\n🎉 Processo concluído! Total de {len(ofertas_coletadas)} ofertas coletadas.")
+                    else:
+                        print("\nNenhuma nova oferta foi encontrada para salvar. O banco de dados não foi alterado.")
+
+                    sucesso_geral = True
+                    break # Se deu tudo certo, quebra o loop de tentativas
+
+            except Exception as e:
+                print(f"   ❌ TENTATIVA GERAL {tentativa + 1} FALHOU. Erro: {e}")
+                if tentativa < TENTATIVAS_GERAIS_MAXIMAS - 1:
+                    print("   ...aguardando 5 minutos antes de recomeçar todo o processo...")
+                    time.sleep(300) # Espera 5 minutos
+
+        if not sucesso_geral:
+            print(f"\n\n❌❌❌ O SCRIPT FALHOU APÓS {TENTATIVAS_GERAIS_MAXIMAS} TENTATIVAS GERAIS. ❌❌❌")
+            print("Nenhuma informação foi salva. A próxima execução será a agendada pelo GitHub.")
+            sys.exit(1) # Sai com código de erro para falhar a Action
