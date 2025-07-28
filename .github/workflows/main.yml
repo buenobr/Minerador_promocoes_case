@@ -26,4 +26,5 @@ jobs:
     - name: Executar script
       env:
         SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
+        PYTHONPATH: '.'
       run: python raspador.py
