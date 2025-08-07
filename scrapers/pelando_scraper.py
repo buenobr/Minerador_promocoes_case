@@ -8,11 +8,13 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import TimeoutException, WebDriverException
 
 # Importa a função auxiliar do arquivo utils.py
+# (Certifique-se que este arquivo .utils está acessível)
 from .utils import extrair_link_real
 
 def raspar_pelando(driver):
     """
-    Raspa múltiplas páginas do Pelando, com seletores robustos para preço e status.
+    Raspa múltiplas páginas do Pelando, com seletores robustos e
+    lógica para evitar ofertas duplicadas.
     """
     URLS = [
         "https://www.pelando.com.br",
@@ -22,6 +24,10 @@ def raspar_pelando(driver):
     print(f"\n--- Iniciando raspagem de: Pelando ---")
     
     lista_de_ofertas = []
+    # --- MODIFICAÇÃO 1: Criando o controle de links ---
+    # Este 'set' vai armazenar todos os links internos que já foram processados.
+    # Ele é criado aqui fora para valer para todas as URLs da lista.
+    links_ja_vistos = set()
 
     for URL in URLS:
         print(f"\n--- Raspando a página: {URL} ---")
@@ -39,35 +45,44 @@ def raspar_pelando(driver):
             print(f"Encontradas {len(ofertas)} postagens na página. Processando...")
 
             for oferta in ofertas:
-                # Pula se for um anúncio
                 if oferta.select_one('div[class*="_adPlacement_"]'):
                     continue
 
-                # Pula se a oferta estiver expirada
                 if oferta.select_one("div[class*='_thread--expired_'], div[class*='_inactive-label_']"):
                     continue
                 
                 titulo_tag = oferta.select_one('a[class*="_title_"]')
                 
-                # <<< VERSÃO FINAL DO SELETOR DE PREÇO >>>
-                # Agora busca por todas as classes de preço conhecidas (_deal-price_ e _deal-card-stamp_)
-                preco_tag = oferta.select_one('span[class*="_deal-price_"], span[class*="_deal-card-stamp_"], button[class*="_coupon-code-button_"]')
-                
-                img_tag = oferta.select_one('img[class*="_deal-card-image_"]')
-
                 if not titulo_tag: continue
+                
+                # Primeiro, pegamos o link interno, que será nosso identificador único
+                link_interno = titulo_tag.get('href', '')
+                if link_interno.startswith('/'):
+                    link_interno = "https://www.pelando.com.br" + link_interno
+
+                # --- MODIFICAÇÃO 2: Verificação de duplicidade ---
+                # Se o link já está no nosso controle, pulamos para a próxima oferta.
+                if link_interno in links_ja_vistos:
+                    print(f"-> Duplicada ignorada: {titulo_tag.text.strip()}")
+                    continue
+                
+                # --- MODIFICAÇÃO 3: Adicionando o link ao controle ---
+                # Se não é duplicado, a gente adiciona ele na lista de vistos para
+                # não pegar de novo no futuro.
+                links_ja_vistos.add(link_interno)
+                
+                # Agora que sabemos que é uma oferta nova, continuamos a extração...
+                preco_tag = oferta.select_one('span[class*="_deal-price_"], span[class*="_deal-card-stamp_"], button[class*="_coupon-code-button_"]')
+                img_tag = oferta.select_one('img[class*="_deal-card-image_"]')
 
                 titulo = titulo_tag.text.strip()
                 preco = preco_tag.text.strip() if preco_tag else "N/A"
                 imagem_url = img_tag.get('src') if img_tag else "N/A"
-                link_interno = titulo_tag.get('href', '')
-                
-                if link_interno.startswith('/'):
-                    link_interno = "https://www.pelando.com.br" + link_interno
                 
                 link_externo = extrair_link_real(link_interno, "pelando.com.br")
                 
                 if link_externo:
+                    print(f"✅ Adicionando oferta: {titulo}") # Feedback visual
                     oferta_info = {
                         "titulo": titulo,
                         "preco_atual": preco,
@@ -82,5 +97,5 @@ def raspar_pelando(driver):
             print(f"Erro ao carregar a página {URL}: {e}")
             continue
             
-    print(f"\n-> Processo finalizado. {len(lista_de_ofertas)} ofertas totais encontradas no Pelando.")
+    print(f"\n-> Processo finalizado. {len(lista_de_ofertas)} ofertas únicas encontradas no Pelando.")
     return lista_de_ofertas
